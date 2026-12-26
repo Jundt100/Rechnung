@@ -2973,16 +2973,18 @@ function einSauber(d){const t=(x,n=300)=>['string','number'].includes(typeof x)?
     anfrage:Object.entries(ob(d.anfrage)).slice(0,20).map(([a,b])=>[t(a,40),t(b,4000)]).filter(x=>x[1]),
     total:+d.total||0,uebergabe:t(d.uebergabe,60),lieferadresse:t(d.lieferadresse),zahlung:t(d.zahlung,60),bemerkung:t(d.bemerkung,4000),
     datei:d.datei?{name:t(f.name,200),groesse:+f.groesse||0,teile:Math.max(0,Math.min(12,+f.teile||0)),...(f.weg?{weg:true}:{})}:null,
-    offerte:d.offerte||null,rechnung:d.rechnung||null,antwort:d.antwort?{wert:d.antwort.wert==='angenommen'?'angenommen':'abgelehnt',ms:ms(d.antwort.am)}:null}}
+    offerte:d.offerte||null,rechnung:d.rechnung||null,pdf:d.pdf?{v:+ob(d.pdf).v||0}:null,gemeldet:d.gemeldet?ms(ob(d.gemeldet).am):0,nein:!!d.nichtGefunden,antwort:d.antwort?{wert:d.antwort.wert==='angenommen'?'angenommen':'abgelehnt',ms:ms(d.antwort.am)}:null}}
 const einA=id=>(EIN||[]).find(a=>a.id===id),einP=a=>S.projekte.find(p=>p.shopId===a.id||(p.shopPlus||[]).includes(a.id)),einF=(a,k)=>(a.anfrage.find(x=>x[0]===k)||['',''])[1];
-const einWart=a=>(a.status==='neu'&&!einP(a))||(a.status==='offerte'&&!!a.antwort),einNr=()=>(EIN||[]).filter(einWart).length;
+/* Kunde meldet «bezahlt»: wartet auf Bestätigung, bis die Zahlung erfasst oder die Meldung abgelehnt ist */
+const einZahlt=a=>{const P=a.gemeldet&&einP(a);return!!P&&!!P.rechnungsDatum&&!P.zahlungDatum};
+const einWart=a=>(a.status==='neu'&&!einP(a))||(a.status==='offerte'&&!!a.antwort)||einZahlt(a),einNr=()=>(EIN||[]).filter(einWart).length;
 const einTitel=a=>a.art==='bestellung'?a.pos.map(p=>p.q+' × '+p.name).join(', '):(einF(a,'art')||'Anfrage')+(a.datei?': '+a.datei.name:'');
 const einTag=ms=>{const d=new Date(ms);return pad(d.getDate())+'.'+pad(d.getMonth()+1)+'.'+d.getFullYear()+', '+pad(d.getHours())+':'+pad(d.getMinutes())};
-const einChip=a=>{const w=a.status==='offerte'&&a.antwort;return`<span class="chip ${w?(w.wert==='angenommen'?'bezahlt':'abgelehnt'):{neu:'offen',offerte:'offerte',gedruckt:'bezahlt',bereit:'bezahlt',versendet:'bezahlt',fertig:'bezahlt',storniert:'abgelehnt'}[a.status]||'entwurf'}">${w?'Offerte '+w.wert:EST[a.status]}</span>`};
+const einChip=a=>{const w=a.status==='offerte'&&a.antwort;if(einZahlt(a))return'<span class="chip offen">Zahlung gemeldet</span>';return`<span class="chip ${w?(w.wert==='angenommen'?'bezahlt':'abgelehnt'):{neu:'offen',offerte:'offerte',gedruckt:'bezahlt',bereit:'bezahlt',versendet:'bezahlt',fertig:'bezahlt',storniert:'abgelehnt'}[a.status]||'entwurf'}">${w?'Offerte '+w.wert:EST[a.status]}</span>`};
 const einPatch=(id,o)=>FB.auftrag(id,o).catch(e=>{console.error(e);toast('Im Kundenkonto nicht gespeichert, versuche es noch einmal')});
-function einStart(){let alt=null;EIN=null;EINF='';EINSTOP=false;
+function einStart(){let alt=null,zAlt=null;EIN=null;EINF='';EINSTOP=false;
   FB.eingang(L=>{EIN=L.map(einSauber).sort((a,b)=>b.am-a.am);const n=alt?EIN.filter(a=>!alt.has(a.id)):[];alt=new Set(EIN.map(a=>a.id));
-      if(n.length)toast(n.length>1?n.length+' neue Aufträge aus dem Shop':(n[0].art==='bestellung'?'Neue Bestellung':'Neue Anfrage')+' von '+n[0].kunde.name);einAntwort();shopSync();zeigen()},
+      if(n.length)toast(n.length>1?n.length+' neue Aufträge aus dem Shop':(n[0].art==='bestellung'?'Neue Bestellung':'Neue Anfrage')+' von '+n[0].kunde.name);const zl=EIN.filter(einZahlt),zn=zAlt?zl.filter(a=>!zAlt.has(a.id)):[];zAlt=new Set(zl.map(a=>a.id));if(zn.length)toast(zn[0].kunde.name+' meldet eine Zahlung');einAntwort();shopSync();zeigen()},
     e=>{console.error(e);EIN=[];EINF=/permission/.test(String(e.code))?'regeln':'netz';zeigen()})}
 /* Antwort des Kunden auf die Offerte einmal ins Projekt übernehmen */
 function einAntwort(){let n=0;EIN.forEach(a=>{const P=a.antwort&&einP(a);if(!P||einZu(a,P)||P.shopAntw===a.antwort.ms)return;P.shopAntw=a.antwort.ms;if(P.offerteDatum&&!P.rechnungsDatum)P.offerteStatus=a.antwort.wert;n++});if(n)save()}
@@ -3000,16 +3002,28 @@ function shopStatus(a,P){const D=einDr(a,P),ged=D.length?D.every(d=>d.gedruckt):
   if(a.status==='storniert'||(a.status==='neu'&&!einZu(a,P)&&!P.direkt&&!re)||(a.status==='offerte'&&!re&&!(ged&&a.antwort&&a.antwort.wert==='angenommen')))return a.status;
   const n=ged?(P.zahlungDatum?'fertig':'gedruckt'):'druck';return EIR[n]>EIR[a.status]||a.auto===a.status?n:a.status}
 /* Rechnung und Status gehen von selbst ins Kundenkonto, aber erst wenn der eigene Stand gespeichert ist */
-function shopSync(){if(!FBUSER||!EIN||EINSTOP||offenL||busy)return;EIN.forEach(a=>{const P=einP(a);if(!P||P.korrOffen)return;const o={},n=P.rechnungsDatum?shopRe(P):null,s=shopStatus(a,P);if(!gleich(n,a.rechnung))o.rechnung=a.rechnung=n;if(s!==a.status){o.status=o.auto=a.status=a.auto=s;toast('Kundenkonto: '+EST[s])}
+function shopSync(){if(!FBUSER||!EIN||EINSTOP||offenL||busy)return;EIN.forEach(a=>{const P=einP(a);if(!P||P.korrOffen)return;const o={},n=P.rechnungsDatum?shopRe(P):null,s=shopStatus(a,P);if(!gleich(n,a.rechnung))o.rechnung=a.rechnung=n;if(a.pdf&&(!n||a.pdf.v!==(P.korr||[]).length))o.pdf=a.pdf=null;if((a.gemeldet||a.nein)&&(P.zahlungDatum||!P.rechnungsDatum)){o.gemeldet=o.nichtGefunden=null;a.gemeldet=0;a.nein=false}if(s!==a.status){o.status=o.auto=a.status=a.auto=s;toast('Kundenkonto: '+EST[s])}
   if(Object.keys(o).length)FB.auftrag(a.id,o).catch(e=>{console.error(e);EINSTOP=true;toast('Der Stand liess sich nicht ins Kundenkonto übertragen')})})}
+/* Rechnung als PDF mit Zahlteil in alle Shop-Aufträge des Projekts legen, bei Bedarf vorher verrechnen. pdf.v = Anzahl Korrekturen, damit eine alte Fassung verschwindet */
+const einAlle=P=>[P.shopId,...(P.shopPlus||[])].map(id=>id&&einA(id)).filter(Boolean);
+async function shopRechnung(P,b){if(!P.kundeId){toast('Bitte zuerst einen Auftraggeber wählen');return}if(!(betrag(P)>0)){toast('Trag zuerst den Preis ein');return}if(P.korrOffen){toast('Schliesse zuerst die Korrektur ab');return}if(!(await nrFrei(P)))return;
+  if(!P.rechnungsDatum){const d=await askDate('Rechnung verrechnen und ins Kundenkonto schicken',today());if(!d)return;if(!P.nr)P.nr=genNr(d,P.gewerk);P.rechnungsDatum=d;abgleich(P);save();render()}
+  b.disabled=true;toast('Rechnung wird geschickt');
+  try{for(let i=0;(offenL||busy)&&i<60;i++)await new Promise(r=>setTimeout(r,250));if(offenL||busy)throw new Error('eigener Stand nicht gespeichert');
+    const name=dokName(P,'rechnung'),B=await pdfBlob(invoiceHTML(P),name.replace('.pdf',''));if(B.size>8e5)throw new Error('PDF zu gross: '+B.size);
+    const d=new Uint8Array(await B.arrayBuffer()),v=(P.korr||[]).length,r=shopRe(P);for(const a of einAlle(P).filter(a=>a.status!=='storniert')){await FB.rechnung(a.id,r,{name,v,d});a.rechnung=r;a.pdf={v}}
+    toast('Der Kunde hat die Rechnung jetzt in seinem Konto')}
+  catch(x){console.error(x);toast('Die Rechnung liess sich nicht schicken, versuche es noch einmal')}render()}
 async function shopOfferte(P){if(!P.kundeId){toast('Bitte zuerst einen Auftraggeber wählen');return}if(!(betrag(P)>0)){toast('Trag zuerst den Preis ein');return}if(!(await nrFrei(P)))return;
   if(!P.offerteDatum)P.offerteDatum=today();P.offerteStatus='offen';save();einPatch(P.shopId,{offerte:shopOf(P),status:'offerte',antwort:null});render();toast('Der Kunde sieht die Offerte jetzt in seinem Konto')}
 const einPills=a=>`<div class="eist" role="group" aria-label="Status im Kundenkonto">${Object.keys(EST).filter(s=>s===a.status||!['neu','offerte','bestaetigt',a.uebergabe==='Versand'?'bereit':'versendet'].includes(s)).map(s=>`<button type="button" class="pill ${s===a.status?'on':''}" data-ei="st" data-id="${a.id}" data-v="${s}" aria-pressed="${s===a.status}">${EST[s]}</button>`).join('')}</div>`;
+const einZahlung=(a,P)=>einZahlt(a)?`<div class="hint"><span><b>${esc(a.kunde.name)} meldet die Rechnung ${esc(P.nr)} als bezahlt.</b> Gemeldet am ${einTag(a.gemeldet)}, offen sind ${chf(offenB(P))}. Prüfe dein Konto oder TWINT.</span><span class="hb"><button class="btn" data-ei="znein" data-id="${a.id}">Nicht erhalten</button><button class="btn p" data-act="paid" data-id="${P.id}">Zahlung bestätigen</button></span></div>`:'';
 /* Zeile oben auf der Projektseite */
-const shopZeile=P=>[P.shopId,...(P.shopPlus||[])].map(id=>id&&einA(id)).filter(Boolean).map(a=>shopKarte(a,P)).join('');
+const shopZeile=P=>einAlle(P).map(a=>shopKarte(a,P)).join('');
 function shopKarte(a,P){const o=!einZu(a,P)&&!P.rechnungsDatum&&(P.offerteDatum||a.art==='anfrage'),da=a.status==='offerte'&&a.offerte,neu=o&&!(da&&gleich(a.offerte,shopOf(P)));
-  const t=P.rechnungsDatum?'Der Kunde sieht die Rechnung in seinem Konto.':a.antwort&&da?`Der Kunde hat die Offerte ${a.antwort.wert}.`:da?(neu?'Die Offerte im Konto ist eine ältere Fassung.':'Der Kunde sieht die Offerte in seinem Konto.'):o?'Der Kunde sieht noch keine Offerte.':'Sobald du sie verrechnest, sieht der Kunde die Rechnung in seinem Konto.';
-  return`<div class="card eiz"><div class="eizh"><b>${EICO}<a href="#/eingang/${a.id}">Shop-Auftrag ${esc(a.nr)}</a></b><span>${t}</span>${neu&&!(a.antwort&&da&&a.antwort.wert==='angenommen')?`<button class="btn p" data-ei="off" data-id="${P.id}">${da?'Neue Fassung zeigen':'Offerte im Konto zeigen'}</button>`:''}</div>${einPills(a)}</div>`}
+  const re=a===einAlle(P)[0]&&!P.korrOffen&&!a.pdf&&a.status!=='storniert'&&(P.rechnungsDatum||!o||P.direkt||P.offerteStatus==='angenommen');
+  const t=P.rechnungsDatum?(a.pdf?'Der Kunde hat die Rechnung als PDF in seinem Konto.':'Der Kunde sieht Betrag und Positionen, aber noch keine PDF.'):a.antwort&&da?`Der Kunde hat die Offerte ${a.antwort.wert}.`:da?(neu?'Die Offerte im Konto ist eine ältere Fassung.':'Der Kunde sieht die Offerte in seinem Konto.'):o?'Der Kunde sieht noch keine Offerte.':'Sobald du sie verrechnest, sieht der Kunde die Rechnung in seinem Konto.';
+  return einZahlung(a,P)+`<div class="card eiz"><div class="eizh"><b>${EICO}<a href="#/eingang/${a.id}">Shop-Auftrag ${esc(a.nr)}</a></b><span>${t}</span>${neu&&!(a.antwort&&da&&a.antwort.wert==='angenommen')?`<button class="btn p" data-ei="off" data-id="${P.id}">${da?'Neue Fassung zeigen':'Offerte im Konto zeigen'}</button>`:''}${re?`<button class="btn p" data-ei="re" data-id="${P.id}">${P.rechnungsDatum?'Rechnung ins Konto schicken':'Verrechnen und ins Konto schicken'}</button>`:''}</div>${einPills(a)}</div>`}
 const einHinweis=()=>{const n=einNr();return n?`<div class="hint">${EICO}<span><b>${n===1?'Ein Auftrag':n+' Aufträge'} aus dem Shop</b> ${n===1?'wartet':'warten'} auf dich.</span><a class="btn p" href="#/eingang">Eingang öffnen</a></div>`:''};
 /* Kontakt: gewählt, schon verknüpft, gleiche E-Mail oder gleicher Name */
 function einKd(a){const w=(ui.eiK||{})[a.id],f=x=>String(x||'').trim().toLowerCase(),k=a.kunde,L=S.kunden;if(w&&kd(w))return[kd(w),'Von dir gewählt'];let x;
@@ -3024,7 +3038,7 @@ function vEingang(){if(ui.ei)return vEinAuftrag(ui.ei);const kopf=`<div class="t
   if(!EIN)return kopf+'<div class="empty">Eingang wird geladen</div>';
   const zu=a=>['fertig','storniert'].includes(a.status),row=a=>`<a class="prow eir" href="#/eingang/${a.id}"><span class="gi eig">${a.art==='bestellung'?SICO.produkte:SICO.druck}</span><div class="m"><b>${esc(a.kunde.name)}</b><span>${esc(einTitel(a))}</span></div><div class="w">${einChip(a)}<small>${einTag(a.am)}</small></div><b class="amt">${a.total?num(a.total):'–'}${a.art==='anfrage'&&a.total?'<small>geschätzt</small>':''}</b></a>`,
     sec=(t,L)=>L.length?`<div class="sec"><h3><b>${t}</b><span>${L.length}</span></h3>${L.map(row).join('')}</div>`:'',mb=EIN.reduce((s,a)=>s+(a.datei&&!a.datei.weg?a.datei.groesse:0),0);
-  return kopf+`<div class="plist">${sec('Zu erledigen',EIN.filter(einWart))+sec('In Arbeit',EIN.filter(a=>!einWart(a)&&!zu(a)))+sec('Abgeschlossen',EIN.filter(zu))||'<div class="empty big">Noch nichts eingegangen</div>'}</div>${mb?`<p class="mut" style="font-size:14px">Gespeicherte Druckdateien: ${einMB(mb)} von 1000 MB. Lösche Dateien, die du nicht mehr brauchst.</p>`:''}`}
+  return kopf+`<div class="plist">${sec('Zu erledigen',EIN.filter(einWart))+sec('In Arbeit',EIN.filter(a=>!einWart(a)&&!zu(a)))+sec('Abgeschlossen',EIN.filter(a=>zu(a)&&!einWart(a)))||'<div class="empty big">Noch nichts eingegangen</div>'}</div>${mb?`<p class="mut" style="font-size:14px">Gespeicherte Druckdateien: ${einMB(mb)} von 1000 MB. Lösche Dateien, die du nicht mehr brauchst.</p>`:''}`}
 function vEinAuftrag(id){const a=einA(id);if(!a)return`<div class="empty">${EIN?'Auftrag nicht gefunden.':'Eingang wird geladen.'} <a href="#/eingang">Zum Eingang</a></div>`;
   const P=einP(a),best=a.art==='bestellung',[K,wie]=einKd(a),lauf=einLauf(K),Z=einZiel(a,K),A=einAdr(a),post=a.uebergabe==='Versand',dl=L=>`<dl class="eidl">${L.filter(x=>x[1]).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
   const link=v=>/^https?:\/\/\S+$/i.test(v)?`<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a>`:esc(v);
@@ -3033,7 +3047,7 @@ function vEinAuftrag(id){const a=einA(id);if(!a)return`<div class="empty">${EIN?
   const anders=K&&(String(K.strasse||'').trim()!==A.strasse||String(K.ort||'').trim()!==A.ort);
   return`<div class="top"><div><a href="#/eingang" style="text-decoration:none">← Eingang</a><h1 style="margin-top:4px">${best?'Bestellung':'Anfrage'} von ${esc(a.kunde.name)}</h1><p class="sub" style="margin:0">${esc(a.nr)} · ${einTag(a.am)} ${einChip(a)}</p></div></div>
    ${a.status==='offerte'&&a.antwort?`<div class="hint"><span><b>Die Offerte ist ${a.antwort.wert}.</b> Antwort vom ${einTag(a.antwort.ms)}.</span><button class="btn p" data-ei="st" data-id="${a.id}" data-v="${a.antwort.wert==='angenommen'?'druck':'storniert'}">${a.antwort.wert==='angenommen'?'In den Druck geben':'Auftrag abschliessen'}</button></div>`:''}
-   <div class="eigr"><div>
+   ${P?einZahlung(a,P):''}<div class="eigr"><div>
     <div class="card"><h2>${best?'Bestellt':'Gewünscht'}</h2>${best?pos:datei+dl(a.anfrage.filter(([k])=>k!=='Datei'&&k!=='Bemerkungen').map(([k,v])=>[k==='art'?'Art':k,link(v)]))}</div>
     <div class="card"><h2>Übergabe und Zahlung</h2>${dl([['Übergabe',esc(a.uebergabe)],['Lieferadresse',esc(a.lieferadresse)],['Bezahlung',esc(a.zahlung)],['Bemerkungen',esc(a.bemerkung)]])}</div></div><div>
     <div class="card"><h2>Kunde</h2><p class="eik">${[a.kunde.firma,a.kunde.name,A.strasse,A.ort].filter(Boolean).map(esc).join('<br>')}<br><a href="tel:${esc(a.kunde.tel.replace(/[^+\d]/g,''))}">${esc(a.kunde.tel)}</a><br><a href="mailto:${esc(encodeURIComponent(a.kunde.email).replace('%40','@'))}">${esc(a.kunde.email)}</a></p>
@@ -3060,6 +3074,7 @@ function einNehmen(a,art,ziel){if(einP(a)){toast('Dieser Auftrag ist schon über
 function einLos(a,P){const c=P.calc;P.shopPlus=P.shopPlus.filter(x=>x!==a.id);c.drucke=c.drucke.filter(d=>d.shop!==a.id);c.prod=(c.prod||[]).filter(r=>r.shop!==a.id);sync3(P);a.status='neu';a.auto='';save();einPatch(a.id,{status:'neu',auto:null});render();toast('Aus '+P.nr+' herausgenommen')}
 document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-ei]');if(!b)return;const v=b.dataset.ei,id=b.dataset.id;
   if(v==='off'){const P=S.projekte.find(p=>p.id===id);if(P)shopOfferte(P);return}
+  if(v==='re'){const P=S.projekte.find(p=>p.id===id);if(P)shopRechnung(P,b);return}
   const a=einA(id);if(!a)return;const wahl=k=>{(ui.eiK=ui.eiK||{})[id]=k;render()};
   if(v==='st'){if(b.dataset.v===a.status)return;if(b.dataset.v==='storniert'&&!(await confirmBox('Auftrag stornieren? Der Kunde sieht das in seinem Konto.','Stornieren')))return;const P=einP(a),r=EIR[b.dataset.v],D=(P?einDr(a,P):[]).filter(d=>r>=4?!d.gedruckt:r===3&&d.gedruckt);
     /* Drucke im Projekt mitführen, sonst widersprechen sich Projekt und Kundenkonto */
@@ -3068,6 +3083,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.c
   else if(v==='kd')pickKunde((einKd(a)[0]||{}).id,wahl);
   else if(v==='kneu')editKunde(null,k=>wahl(k.id),true,{...einAdr(a),shopUid:a.uid});
   else if(v==='adr'){const K=einKd(a)[0],A=einAdr(a);K.strasse=A.strasse;K.ort=A.ort;save();render();toast('Adresse beim Kontakt gespeichert')}
+  else if(v==='znein'){const P=einP(a);if(await confirmBox('Zahlung nicht erhalten? Der Kunde sieht das in seinem Konto und kann sie noch einmal melden.','Nicht erhalten')){EIN.filter(x=>x.gemeldet&&einP(x)===P).forEach(x=>{x.gemeldet=0;x.nein=true;einPatch(x.id,{gemeldet:null,nichtGefunden:true})});render();toast('Der Kunde sieht, dass die Zahlung fehlt')}}
   else if(v==='nimm')einNehmen(a,b.dataset.v);
   else if(v==='ein'){const Z=einZiel(a,einKd(a)[0]);if(Z)einNehmen(a,'rechnung',Z)}
   else if(v==='los'){const P=einP(a);if(P&&einZu(a,P)&&!P.rechnungsDatum&&await confirmBox('Auftrag aus '+P.nr+' herausnehmen? Seine Drucke und Produkte werden dort entfernt, danach steht er wieder neu im Eingang.','Herausnehmen'))einLos(a,P)}
@@ -3187,7 +3203,7 @@ window.addEventListener('online',()=>{if(offenL)flushSave();updSync()});window.a
 </script>
 <script type="module">import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail,GoogleAuthProvider,signInWithPopup} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,onSnapshot,runTransaction,collection,getDocs,updateDoc,deleteDoc,deleteField} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,onSnapshot,runTransaction,collection,getDocs,updateDoc,deleteDoc,deleteField,Bytes} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 /* Firebase-Konfiguration (öffentlich, geschützt durch Login + Firestore-Regeln) */
 const firebaseConfig={
   apiKey: "AIzaSyBL2a-1a1KAJCA2X14YrTqarr-FbKlTnWM",
@@ -3216,6 +3232,7 @@ window.FB={CID,
  /* Eingang aus dem Shop (v27). null = Feld entfernen */
  eingang(cb,err){if(unsubE)unsubE();unsubE=onSnapshot(collection(db,'shopAuftraege'),q=>cb(q.docs.map(d=>({id:d.id,...d.data()}))),err)},
  auftrag:(id,o)=>updateDoc(doc(db,'shopAuftraege',id),Object.fromEntries(Object.entries(o).map(([k,v])=>[k,v===null?deleteField():v]))),
+ rechnung:(id,r,p)=>updateDoc(doc(db,'shopAuftraege',id),{rechnung:r,pdf:{name:p.name,v:p.v,d:Bytes.fromUint8Array(p.d)}}),
  datei:(id,n)=>Promise.all(Array.from({length:n},async(_,i)=>{const s=await getDoc(teil(id,i));if(!s.exists())throw new Error('Stück '+i+' fehlt');return s.data().d.toUint8Array()})),
  async dateiWeg(id,f){await teileWeg(id,f.teile);await updateDoc(doc(db,'shopAuftraege',id),{datei:{name:f.name,groesse:f.groesse,teile:f.teile,weg:true}})},
  async auftragWeg(id,n){await teileWeg(id,n);await deleteDoc(doc(db,'shopAuftraege',id))}
