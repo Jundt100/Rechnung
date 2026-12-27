@@ -5,7 +5,7 @@
    - gesucht wird nur im eigenen Cache und nur innerhalb des eigenen Bereichs (/Rechnung/)
    Immer zuerst aus dem Netz laden (neue Version sofort nach Upload); fremde Domains (Firebase/Google) nie abfangen.
    Bei Änderungen die Versionsnummer erhöhen. */
-const P = 'jundt-rechnung-', C = P + 'v29', OLD = ['jundt-app-v1'];
+const P = 'jundt-rechnung-', C = P + 'v30', OLD = ['jundt-app-v1'];
 const SCOPE = self.registration.scope;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './icon-180.png', './favicon-32.png'];
 self.addEventListener('install', e => {
