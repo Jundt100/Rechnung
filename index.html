@@ -2232,7 +2232,7 @@ function exportCSV(){
   const L=[['Jahr','Monat','Rechnungsnr.','Kunde','Beschreibung','Gewerk','Einnahmen','Ausgaben','Gewinn','Rechnungsdatum','Zahlung','Status','Erhalten','Noch offen']];
   S.projekte.slice().sort((a,b)=>sortKey(a)<sortKey(b)?-1:1).forEach(p=>{const per=periodOf(p)||{};L.push([per.y||'',per.m||'',p.nr,kname(p),p.titel,gw(p.gewerk).name,nf(betrag(p)),nf(ausP(p)),nf(r2(betrag(p)-(+ausP(p)||0))),dmy(p.rechnungsDatum),dmy(p.zahlungDatum),STL[status(p)],nf((p.zahlungen||[]).length?sumZ(p):status(p)==='bezahlt'?betrag(p):0),nf(['offen','ueberfaellig'].includes(status(p))?offenB(p):0)])});
   download('Buchungen_'+today()+'.csv','﻿'+L.map(r=>r.map(q).join(';')).join('\r\n'),'text/csv')}
-function backup(){download('Jundt_Backup_'+today()+'.json',JSON.stringify({...stripS(),assets:ASSETS},null,1),'application/json');S.meta.lastBackup=Date.now();save();toast('Backup heruntergeladen');render()}
+async function backup(){const shop=await shopDaten();download('Jundt_Backup_'+today()+'.json',backupJSON(shop),'application/json');S.meta.lastBackup=Date.now();save();toast(shop?'Backup heruntergeladen':'Backup heruntergeladen, aber ohne Shop-Daten');render()}
 /* ---------- 3D-Druck-Kalkulation ---------- */
 const hm=s=>{s=String(s==null?'':s).trim();if(!s)return 0;if(s.includes(':')){const[a,b]=s.split(':');return(+a||0)+(+b||0)/60}return+s.replace(',','.')||0};
 const fkg=f=>f&&+f.preis>0?(+f.preis)/(+f.kg||1):0;
@@ -2457,7 +2457,7 @@ function tarifCard(){const g=S.gewerke.find(g=>g.typ==='elektro');if(!g)return''
    <label class="f" style="max-width:360px"><span>Drucker</span><select data-std="drucker">${D.drucker.map(x=>`<option ${D.std.drucker===x.name?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
    <div class="mins">${VOR.map((l,k)=>`<label class="mi"><span>${l} (Min.)</span><input type="number" min="0" data-std="vor.${k}" value="${D.std.vor[k]}"></label>`).join('')}${NACH.map((l,k)=>`<label class="mi"><span>${l} (Min.)</span><input type="number" min="0" data-std="nach.${k}" value="${D.std.nach[k]}"></label>`).join('')}<label class="mi"><span>Verbrauch CHF</span><input type="number" min="0" step="0.5" data-std="verbrauch" value="${D.std.verbrauch}"></label></div></div>`;
   else if(t==='korb')b=vKorb();
-  else b=`<div class="card" style="max-width:640px"><h2>${HI('daten')}Datensicherung</h2><p class="mut" style="margin-top:0">Deine Daten liegen verschlüsselt in deinem Firebase-Konto und sind auf allen Geräten gleich. Ein Backup ist trotzdem sinnvoll: bewahre die Datei z. B. auf OneDrive auf.</p>
+  else b=`<div class="card" style="max-width:640px"><h2>${HI('daten')}Datensicherung</h2><p class="mut" style="margin-top:0">Deine Daten liegen verschlüsselt in deinem Firebase-Konto und sind auf allen Geräten gleich. Ein Backup ist trotzdem sinnvoll: bewahre die Datei z. B. auf OneDrive auf. Aufträge, Kundenkonten, Gutscheine und Preise aus dem Shop sind dabei, Druckdateien und Rechnungs-PDF nicht.</p>
    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn p" data-act="backup">Backup herunterladen (JSON)</button><button class="btn" data-act="restore">Backup einlesen …</button><button class="btn" data-act="csv">Für Excel exportieren (CSV)</button></div>
    <p class="mut" style="font-size:12px">Letztes Backup: ${S.meta.lastBackup?dmy(new Date(S.meta.lastBackup).toISOString().slice(0,10)):'noch nie'}</p><button class="btn" data-act="logout">Abmelden</button></div>`;
   return`<div class="top"><div><h1>Einstellungen</h1><p class="sub" style="margin:0">Absender, Rechnung, Gewerke, Material und 3D-Druck</p></div></div><div class="stabs">${STABS.map(([k,l])=>`<button class="stab ${t===k?'on':''}" data-act="stab" data-v="${k}" style="--c:${SC[k]}"><span>${SI(k)}</span>${l}</button>`).join('')}</div>${b}${t==='daten'?autoBackupCard()+abKarte():''}`}
@@ -2535,14 +2535,17 @@ const IDB={open(){return new Promise((res,rej)=>{const r=indexedDB.open('jundt-a
   async get(k){const d=await this.open();return new Promise(res=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})},
   async set(k,v){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})}};
 const canDir=()=>'showDirectoryPicker' in window;
-const backupJSON=()=>JSON.stringify(typeof stripS==='function'?{...stripS(),assets:ASSETS}:S,null,1);
+/* Shop-Daten direkt vom Server, null = nicht erreichbar. Druckdateien und Rechnungs-PDF sind nicht dabei */
+const shopDaten=()=>FB.shopBackup().catch(e=>{console.error(e);return null});
+const backupJSON=shop=>JSON.stringify({...stripS(),assets:ASSETS,shop},null,1);
 let bkDir=null,bkDue=false;
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
 const bkDays=()=>+(ls('jundt-bk-days')||7),bkLast=()=>+(ls('jundt-bk-last')||0);
 async function bkPerm(ask){if(!bkDir)return false;let p=await bkDir.queryPermission({mode:'readwrite'});if(p==='granted')return true;if(ask){p=await bkDir.requestPermission({mode:'readwrite'});return p==='granted'}return false}
-async function bkWrite(){const nm='Jundt_AutoBackup_'+today()+'.json',fh=await bkDir.getFileHandle(nm,{create:true}),w=await fh.createWritable();await w.write(backupJSON());await w.close();ls('jundt-bk-last',String(Date.now()));
-  const names=[];for await(const[n]of bkDir.entries())if(/^Jundt_AutoBackup_.*\.json$/.test(n))names.push(n);names.sort();while(names.length>12)await bkDir.removeEntry(names.shift());bkDue=false;return nm}
-async function bkCheck(){if(!bkDir)return;if(Date.now()-bkLast()<bkDays()*864e5){bkDue=false;return}if(await bkPerm(false)){try{await bkWrite();toast('Automatisches Backup gespeichert')}catch(e){bkDue=true}}else bkDue=true;if(bkDue)render()}
+/* Ohne Shop-Daten bleibt das Backup fällig, beim nächsten Öffnen versucht es die App wieder */
+async function bkWrite(){const shop=await shopDaten(),nm='Jundt_AutoBackup_'+today()+'.json',fh=await bkDir.getFileHandle(nm,{create:true}),w=await fh.createWritable();await w.write(backupJSON(shop));await w.close();if(shop)ls('jundt-bk-last',String(Date.now()));
+  const names=[];for await(const[n]of bkDir.entries())if(/^Jundt_AutoBackup_.*\.json$/.test(n))names.push(n);names.sort();while(names.length>12)await bkDir.removeEntry(names.shift());bkDue=false;return nm+(shop?'':', aber ohne Shop-Daten')}
+async function bkCheck(){if(!bkDir)return;if(Date.now()-bkLast()<bkDays()*864e5){bkDue=false;return}if(await bkPerm(false)){try{toast('Backup gespeichert: '+await bkWrite())}catch(e){bkDue=true}}else bkDue=true;if(bkDue)render()}
 async function bkInit(){if(!canDir())return;try{bkDir=await IDB.get('bkdir');if(bkDir)await bkCheck()}catch(e){console.warn(e)}}
 const bkBanner=()=>bkDue?`<div class="banner"><span>Dein automatisches Backup ist fällig.</span><button class="btn s p" data-act="bkrun">Jetzt sichern</button></div>`:'';
 function autoBackupCard(){const last=bkLast();
@@ -2880,7 +2883,7 @@ document.addEventListener('change',e=>{const t=e.target;
   else if(t.id==='fst'){ui.st=t.value;render()}else if(t.id==='fyr'){ui.yr=t.value;render()}else if(t.id==='fgw'){ui.gw=t.value;render()}
   else if(t.dataset.g){S.settings[t.dataset.g]=['tage','aufschlag','offerteTage','mahnFrist','mahngebuehr'].includes(t.dataset.g)?+t.value:t.value;save();toast('Gespeichert')}
   else if(t.dataset.gc){S.settings[t.dataset.gc]=t.checked;save();toast('Gespeichert')}
-  else if(t.id==='rf'){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{const d=JSON.parse(r.result);if(!d.projekte||!d.kunden)throw 0;if(await confirmBox('Backup einlesen und aktuelle Daten ersetzen?','Einlesen')){S=migrate(d);if(d.assets){ASSETS=d.assets;applyAssets();for(const[k,v]of Object.entries(d.assets))await FB.saveAsset(k,v)}S.gewerke.forEach(g=>{if(!g.icon)attachIcons()});delete S.assets;fixAlt();save();render();toast('Backup eingelesen')}}catch(x){toast('Das ist kein gültiges Backup')}};r.readAsText(f)}});
+  else if(t.id==='rf'){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{const d=JSON.parse(r.result);if(!d.projekte||!d.kunden)throw 0;if(await confirmBox('Backup einlesen und aktuelle Daten ersetzen?'+(d.shop?' Aufträge, Kundenkonten und Gutscheine aus dem Shop bleiben, wie sie jetzt sind.':''),'Einlesen')){S=migrate(d);if(d.assets){ASSETS=d.assets;applyAssets();for(const[k,v]of Object.entries(d.assets))await FB.saveAsset(k,v)}S.gewerke.forEach(g=>{if(!g.icon)attachIcons()});delete S.assets;delete S.shop;fixAlt();save();render();toast('Backup eingelesen')}}catch(x){toast('Das ist kein gültiges Backup')}};r.readAsText(f)}});
 document.addEventListener('input',e=>{const t=e.target;
   if(t.dataset.ex&&expInput(t,'input'))return;
   if(projInput(e))return;
@@ -2998,7 +3001,9 @@ const EST={neu:'Neu',offerte:'Offerte offen',bestaetigt:'Bestätigt',druck:'Im D
 function einSauber(d){const t=(x,n=300)=>['string','number'].includes(typeof x)?String(x).slice(0,n):'',ob=x=>x&&typeof x==='object'?x:{},ms=x=>x&&x.toMillis?x.toMillis():Date.now(),k=ob(d.kunde),f=ob(d.datei);
   return{id:d.id,uid:t(d.uid),nr:t(d.nr,20),art:d.art==='bestellung'?'bestellung':'anfrage',status:EST[d.status]?d.status:'neu',auto:t(d.auto,20),am:ms(d.erstellt),
     kunde:Object.fromEntries(['name','firma','strasse','plz','ort','tel','email'].map(x=>[x,t(k[x],160)])),
-    pos:(Array.isArray(d.positionen)?d.positionen:[]).map(ob).map(p=>({key:t(p.id,40)+'.'+(+p.o||0),name:t(p.name,160),v:t(p.v,80),q:Math.max(1,Math.min(999,Math.round(+p.q)||1)),preis:Math.max(0,r2(+p.preis||0))})),
+    /* Versandpauschale aus dem Shop: Position mit id versand. 0 = steht im anderen Auftrag desselben Warenkorbs, null = Auftrag ohne Pauschale */
+    versand:(p=>p?Math.max(0,r2(+p.preis||0)):null)((Array.isArray(d.positionen)?d.positionen:[]).map(ob).find(p=>p.id==='versand')),
+    pos:(Array.isArray(d.positionen)?d.positionen:[]).map(ob).filter(p=>p.id!=='versand').map(p=>({key:t(p.id,40)+'.'+(+p.o||0),name:t(p.name,160),v:t(p.v,80),q:Math.max(1,Math.min(999,Math.round(+p.q)||1)),preis:Math.max(0,r2(+p.preis||0))})),
     anfrage:Object.entries(ob(d.anfrage)).slice(0,20).map(([a,b])=>[t(a,40),t(b,4000)]).filter(x=>x[1]),
     /* Mehrere Teile in einem Auftrag. datei.aus = Datei liegt bei einem früheren Auftrag, k = Nummer des Teils dort */
     teile:(Array.isArray(d.artikel)?d.artikel:[]).slice(0,10).map(ob).map((x,i)=>{const f=ob(x.datei),aus=/^[A-Za-z0-9]{1,40}$/.test(f.aus)?f.aus:'';return{i,name:t(x.name,200)||'Teil '+(i+1),link:t(x.link,2000),masse:t(x.masse,80),material:t(x.material,60),farbe:t(x.farbe,40),q:Math.max(1,Math.min(999,Math.round(+x.anzahl)||1)),g:Math.max(0,+x.g||0),min:Math.max(0,Math.round(+x.min||0)),zweck:t(x.zweck,2000),
@@ -3151,22 +3156,22 @@ function vEinAuftrag(id){const a=einA(id);if(!a)return`<div class="empty">${EIN?
      ${P?'':`<label class="f"><span>Kontakt in dieser App</span>${kBtn(K?K.id:'',`data-ei="kd" data-id="${a.id}"`)}</label><p class="mut">${K?wie:'Noch kein passender Kontakt gefunden.'}</p>${anders?`<p class="eiw">Die Adresse beim Kontakt ist anders: ${esc([K.strasse,K.ort].filter(Boolean).join(', ')||'leer')}</p>`:''}<div class="eib">${anders?`<button class="btn" data-ei="adr" data-id="${a.id}">Adresse aus dem Shop übernehmen</button>`:''}<button class="btn ${K?'':'p'}" data-ei="kneu" data-id="${a.id}">Neuen Kontakt anlegen</button></div>`}${samWahl(a.uid)}</div>
     ${P?`<div class="card"><h2>Status im Kundenkonto</h2>${einPills(a)}<div class="eib"><a class="btn p" href="#/projekt/${P.id}">${esc(P.nr)} öffnen</a>${einZu(a,P)&&!P.rechnungsDatum?`<button class="btn" data-ei="los" data-id="${a.id}">Aus dem Projekt nehmen</button>`:''}</div></div>`
       :['fertig','storniert'].includes(a.status)?`<div class="card"><h2>Status im Kundenkonto</h2>${einPills(a)}</div>`
-      :`<div class="card"><h2>Übernehmen</h2>${best&&post?`<label class="f"><span>Versandkosten (CHF)</span><input type="number" id="eiv" min="0" step="0.05" inputmode="decimal" value="${esc((ui.eiV||{})[a.id]??'')}"></label>`:''}<div class="eib">${Z?`<button class="btn p" data-ei="ein" data-id="${a.id}">In ${esc(Z.nr)} einfügen</button><button class="btn" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Neues Sammelprojekt anlegen</button>`:best?`<button class="btn p" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Projekt erstellen</button>`:a.sammel?`<button class="btn p" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Neues Sammelprojekt anlegen</button>`:`<button class="btn p" data-ei="nimm" data-id="${a.id}" data-v="offerte">Offerte vorbereiten</button><button class="btn" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Projekt erstellen</button>`}<button class="btn" data-ei="wohin" data-id="${a.id}">In bestehendes Projekt einfügen</button><button class="btn d" data-ei="st" data-id="${a.id}" data-v="storniert">Ablehnen</button></div></div>`}
+      :`<div class="card"><h2>Übernehmen</h2>${post?`<label class="f"><span>Versandkosten (CHF)</span><input type="number" id="eiv" min="0" step="0.05" inputmode="decimal" value="${esc((ui.eiV||{})[a.id]??a.versand??(best?'':0))}"></label>${a.versand===0?'<p class="mut">Der Versand steht schon im anderen Auftrag aus demselben Warenkorb.</p>':''}`:''}<div class="eib">${Z?`<button class="btn p" data-ei="ein" data-id="${a.id}">In ${esc(Z.nr)} einfügen</button><button class="btn" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Neues Sammelprojekt anlegen</button>`:best?`<button class="btn p" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Projekt erstellen</button>`:a.sammel?`<button class="btn p" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Neues Sammelprojekt anlegen</button>`:`<button class="btn p" data-ei="nimm" data-id="${a.id}" data-v="offerte">Offerte vorbereiten</button><button class="btn" data-ei="nimm" data-id="${a.id}" data-v="rechnung">Projekt erstellen</button>`}<button class="btn" data-ei="wohin" data-id="${a.id}">In bestehendes Projekt einfügen</button><button class="btn d" data-ei="st" data-id="${a.id}" data-v="storniert">Ablehnen</button></div></div>`}
     <button class="btn d" data-ei="weg" data-id="${a.id}">Auftrag aus dem Eingang löschen</button></div></div>`}
 /* Auftrag übernehmen: Kontakt verknüpfen, Projekt mit Positionen anlegen */
 function einNehmen(a,art,ziel){if(einP(a)){toast('Dieser Auftrag ist schon übernommen');return}const [K]=einKd(a),A=einAdr(a),g=S.gewerke.find(x=>x.typ==='druck'),best=a.art==='bestellung';if(!K){toast('Wähle zuerst einen Kontakt oder leg ihn neu an');return}
-  const vs=best&&a.uebergabe==='Versand'?($('#eiv')||{}).value:'0';if(vs===''||!(+vs>=0)){toast('Trag die Versandkosten ein, 0 für gratis');$('#eiv').focus();return}
+  const vs=a.uebergabe==='Versand'?($('#eiv')||{}).value:'0';if(vs===''||!(+vs>=0)){toast('Trag die Versandkosten ein, 0 für gratis');$('#eiv').focus();return}
   K.shopUid=a.uid;['tel','email'].forEach(k=>{if(!K[k])K[k]=A[k]});
   const T=a.teile,titel=best?'Shop-Bestellung '+a.nr:T.length?(a.sammel?'Sammelauftrag 3D-Druck':T.length>1?T.length+' Teile 3D-Druck':T[0].name.replace(/\.(stl|3mf)$/i,'').slice(0,80)):(a.datei?a.datei.name.replace(/\.(stl|3mf)$/i,''):einF(a,'art')||'Anfrage').slice(0,80),P=ziel||newProjekt(g,{nr:genNr(today(),g.id),kundeId:K.id,titel,ort:'',ortGleich:true}),c=P.calc,zu=ziel?{shop:a.id}:{};
   if(ziel){(P.shopPlus=P.shopPlus||[]).push(a.id);c.drucke=c.drucke||[];c.prod=c.prod||[]}else{P.shopId=a.id;if(best||T.length){c.drucke=[];c.prod=[]}}if(a.gut)(P.gut=P.gut||{})[a.id]=a.gut;
   P.notiz=[ziel?P.notiz:'',`Shop-Auftrag ${a.nr}`,best||T.length?'':'Gewünscht: '+[einF(a,'Material'),einF(a,'Farbe')].filter(Boolean).join(', '),a.uebergabe+(a.lieferadresse?': '+a.lieferadresse:''),'Bezahlung: '+a.zahlung,a.gut?'Gutschein '+a.gut.code+', '+num0(a.gut.pct)+' %, ohne Versand':'',a.bemerkung].filter(Boolean).join('\n');
   if(best){a.pos.forEach((p,i)=>{let q=einQ(a,i);if(!q){q={id:uid(),name:(p.name+(p.v?' ('+p.v+')':'')),ek:'',preis:p.preis};S.produkte.push(q)}
       S.produkte.forEach(x=>{if(x!==q&&x.shopId===p.key)delete x.shopId});q.shopId=p.key;const z={pid:q.id,t:q.name,menge:p.q,preis:+q.preis>0?+q.preis:p.preis,...prodMat(q)};
-      if(ekAuto(q))c.drucke.push({...prodZuDruck(z,newDruck()),...zu});else c.prod.push({...z,...zu,ek:+q.ek||0,datum:today()})});
-    if(+vs>0)c.prod.push({pid:'',t:'Versand',menge:1,datum:today(),ek:r2(+vs),preis:r2(+vs),...prodMat({}),...zu})}
+      if(ekAuto(q))c.drucke.push({...prodZuDruck(z,newDruck()),...zu});else c.prod.push({...z,...zu,ek:+q.ek||0,datum:today()})})}
   else if(T.length)T.forEach(x=>{const nm=y=>y.replace(/\.(stl|3mf)$/i,'').slice(0,80),n=nm(x.name),mehr=T.some(y=>y!==x&&nm(y.name)===n)||c.drucke.some(y=>y.t===n),d={...newDruck(),...zu,teil:x.i,t:n+(mehr?' ('+x.material+', '+x.farbe+')':'')};/* gleicher Name mehrmals: Variante dazu, damit der Kunde die Zeilen unterscheiden kann */if(x.q>1)d.menge=x.q;if(x.min)d.zeit=Math.floor(x.min/60)+':'+pad(x.min%60);d.fil[0].g=x.g||'';d.fil[0].c=x.farbe;
     d.wunsch=[x.q+' Stück, '+x.material+', '+x.farbe,x.zweck,x.det.map(([k,v])=>k+': '+v).join(', ')].filter(Boolean).join('\n');c.drucke.push(d)});
   else{const n=k=>einF(a,k),d=ziel?{...newDruck(),...zu}:c.drucke[0],zt=n('Druckzeit pro Stück').match(/^(?:(\d+) h)?\s*(?:(\d+) min)?$/),m=Math.round(+n('Anzahl')||1);d.t=titel;if(ziel)c.drucke.push(d);if(m>1)d.menge=m;if(zt&&(zt[1]||zt[2]))d.zeit=(zt[1]||0)+':'+pad(+(zt[2]||0));d.fil[0].g=parseFloat(n('Gewicht pro Stück').replace(/[^\d.]/g,''))||'';d.fil[0].c=n('Farbe')}
+  if(+vs>0)(c.prod=c.prod||[]).push({pid:'',t:'Versand',menge:1,datum:today(),ek:r2(+vs),preis:r2(+vs),...prodMat({}),...zu});
   if(!ziel){if(art==='offerte'){P.offerteDatum=today();P.offerteStatus='offen'}else P.direkt=true;S.projekte.push(P)}
   sync3(P);save();go('#/projekt/'+P.id);toast(ziel?'In '+P.nr+' eingefügt':art==='offerte'?'Offerte '+P.nr+' vorbereitet':'Projekt '+P.nr+' erstellt')}
 /* Eingefügten Auftrag wieder aus dem Projekt nehmen, er steht danach neu im Eingang */
@@ -3382,7 +3387,7 @@ window.addEventListener('online',()=>{if(offenL)flushSave();updSync()});window.a
 </script>
 <script type="module">import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail,GoogleAuthProvider,signInWithPopup} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,onSnapshot,runTransaction,collection,getDocs,updateDoc,deleteDoc,deleteField,Bytes} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,onSnapshot,runTransaction,collection,getDocs,getDocsFromServer,updateDoc,deleteDoc,deleteField,Bytes} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 /* Firebase-Konfiguration (öffentlich, geschützt durch Login + Firestore-Regeln) */
 const firebaseConfig={
   apiKey: "AIzaSyBL2a-1a1KAJCA2X14YrTqarr-FbKlTnWM",
@@ -3419,6 +3424,9 @@ window.FB={CID,
  gutscheinWeg:code=>deleteDoc(doc(db,'shopGutscheine',code)),
  shopProdukte(cb,err){if(unsubP)unsubP();unsubP=onSnapshot(collection(db,'shopProdukte'),q=>cb(Object.fromEntries(q.docs.map(d=>[d.id,d.data()]))),err)},
  produktSetz:(id,o)=>setDoc(doc(db,'shopProdukte',id),o),
+ /* Alle Shop-Sammlungen fürs Backup: Zeitstempel als ISO-Text, Dateiinhalte weggelassen */
+ async shopBackup(){const rein=v=>v instanceof Bytes?undefined:v&&typeof v.toDate==='function'?v.toDate().toISOString():Array.isArray(v)?v.map(rein):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,rein(x)])):v,o={am:new Date().toISOString()};
+  await Promise.all(['shopAuftraege','shopKunden','shopGutscheine','shopProdukte','shopSammel'].map(async c=>{o[c]=Object.fromEntries((await getDocsFromServer(collection(db,c))).docs.map(d=>[d.id,rein(d.data())]))}));return o},
  async teilWeg(id,k,n,geloescht){await teileWeg(id,n,k);await updateDoc(doc(db,'shopAuftraege',id),{geloescht})},
  datei:(id,n,k)=>Promise.all(Array.from({length:n},async(_,i)=>{const s=await getDoc(teil(id,i,k));if(!s.exists())throw new Error('Stück '+i+' fehlt');return s.data().d.toUint8Array()})),
  async dateiWeg(id,f){await teileWeg(id,f.teile);await updateDoc(doc(db,'shopAuftraege',id),{datei:{name:f.name,groesse:f.groesse,teile:f.teile,weg:true}})},
